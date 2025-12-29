@@ -1,15 +1,21 @@
 use crate::migration::Payload;
+use age::{
+    secrecy::ExposeSecret,
+    x25519::{Identity, Recipient},
+};
 use anyhow::{Result, anyhow};
 use base64::Engine;
 use clap::{Parser, Subcommand};
 use prost::Message;
-use std::{collections::HashMap, fmt::Debug, fs, path::PathBuf, time::Instant};
-use totp_rs::{Secret, TOTP};
+use std::{collections::HashMap, fmt::Debug, fs, path::PathBuf, str::FromStr};
+use totp_rs::TOTP;
 use url::Url;
 
 mod migration {
     include!(concat!(env!("OUT_DIR"), "/migration.rs"));
 }
+
+const KEYRING_SERVICE: &str = "otprs";
 
 #[derive(Debug, Clone, Parser)]
 struct Cli {
@@ -83,7 +89,10 @@ fn main() -> Result<()> {
 
 type Creds = HashMap<String, TOTP>;
 fn save_creds(creds: Creds) -> Result<()> {
-    fs::write(config_path()?, &toml::to_string_pretty(&creds)?)?;
+    let (_, pubkey) = get_age_key()?;
+    let txt_config = toml::to_string_pretty(&creds)?;
+    let bin_crypt_config = age::encrypt(&pubkey, txt_config.as_bytes())?;
+    fs::write(config_path()?, &bin_crypt_config)?;
     Ok(())
 }
 
@@ -107,8 +116,33 @@ fn config_path() -> Result<PathBuf> {
     Ok(path)
 }
 
+fn get_age_key() -> Result<(Identity, Recipient)> {
+    let cred = keyring::Entry::new(KEYRING_SERVICE, &std::env::var("USER")?)?;
+    let password = match cred.get_password() {
+        Ok(pass) => pass,
+        Err(keyring::Error::NoEntry) => {
+            let key = age::x25519::Identity::generate();
+            let pubkey = key.to_public();
+            let pass = format!("{}/{}", &key.to_string().expose_secret(), pubkey);
+            cred.set_password(&pass)?;
+            pass
+        }
+        Err(e) => return Err(anyhow!("{e}")),
+    };
+
+    let (key_txt, pubkey_txt) = password
+        .split_once("/")
+        .ok_or(anyhow!("Invalid password in keyring : No '/'"))?;
+    let key = age::x25519::Identity::from_str(key_txt).map_err(|e| anyhow!(e))?;
+    let pubkey = age::x25519::Recipient::from_str(pubkey_txt).map_err(|e| anyhow!(e))?;
+    Ok((key, pubkey))
+}
+
 fn load_creds() -> Result<Creds> {
-    if let Ok(txt_config) = fs::read_to_string(config_path()?) {
+    if let Ok(crypted_config) = fs::read(config_path()?) {
+        let (identity, _) = get_age_key()?;
+        let bin_decrypted = age::decrypt(&identity, &crypted_config)?;
+        let txt_config = String::from_utf8_lossy(&bin_decrypted);
         Ok(toml::from_str(&txt_config)?)
     } else {
         Ok(HashMap::new())
