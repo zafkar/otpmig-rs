@@ -29,6 +29,7 @@ enum Command {
     Add { link: String },
     List,
     Gen { name: String },
+    QR { name: String },
 }
 
 fn main() -> Result<()> {
@@ -78,6 +79,17 @@ fn main() -> Result<()> {
         Command::Gen { name } => {
             if let Some(cred) = creds.get(&name) {
                 println!("{}", cred.generate_current()?);
+            } else {
+                println!("Could not find the target credential")
+            }
+        }
+        Command::QR { name } => {
+            if let Some(cred) = creds.get(&name) {
+                println!(
+                    "data:image/png;base64,{}",
+                    cred.get_qr_base64()
+                        .map_err(|e| anyhow!("Couldn't convert to QR : {e}"))?
+                );
             } else {
                 println!("Could not find the target credential")
             }

@@ -12,7 +12,7 @@ dirs = "6.0.0"
 keyring = { version = "3.6.3", features = ["linux-native-sync-persistent"] }
 prost = "0.14.1"
 toml = "0.9.10"
-totp-rs = { version = "5.7.0", features = ["otpauth", "serde", "serde_support"] }
+totp-rs = { version = "5.7.0", features = ["otpauth", "qr", "serde", "serde_support"] }
 url = "2.5.7"
 
 [build-dependencies]
