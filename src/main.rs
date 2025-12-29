@@ -28,7 +28,7 @@ enum Command {
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
-    let creds = load_creds()?;
+    let mut creds = load_creds()?;
 
     match cli.command {
         Command::Migration { link } => {
@@ -37,15 +37,33 @@ fn main() -> Result<()> {
                 .otp_parameters
                 .iter()
                 .flat_map(convert_migration_to_totp)
-                .fold(creds, |mut acc, cred| {
-                    acc.insert(generate_name(&cred), cred);
-                    acc
-                });
-
-            fs::write(config_path()?, &toml::to_string_pretty(&creds)?)?;
-            println!("Added {} credentials successfully", creds.len());
+                .try_fold(creds, |mut acc, cred| {
+                    if let Some(k) = acc.insert(generate_name(&cred), cred) {
+                        Err(anyhow!("Key already exists : {k:#?}"))
+                    } else {
+                        Ok(acc)
+                    }
+                })?;
+            save_creds(creds)?;
+            println!(
+                "Added {} credentials successfully",
+                payload.otp_parameters.len()
+            );
         }
-        Command::Add { link } => todo!(),
+        Command::Add { link } => {
+            let totp = TOTP::from_url(link)?;
+            let name = generate_name(&totp);
+            match creds.entry(name.clone()) {
+                std::collections::hash_map::Entry::Occupied(occupied_entry) => {
+                    println!("Key alredy exists : {:#?}", occupied_entry.get())
+                }
+                std::collections::hash_map::Entry::Vacant(_vacant_entry) => {
+                    creds.insert(name, totp.clone());
+                    save_creds(creds)?;
+                    println!("Added {:#?}", &totp);
+                }
+            }
+        }
         Command::List => {
             for cred in creds.keys() {
                 println!("{}", cred);
@@ -60,6 +78,12 @@ fn main() -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+type Creds = HashMap<String, TOTP>;
+fn save_creds(creds: Creds) -> Result<()> {
+    fs::write(config_path()?, &toml::to_string_pretty(&creds)?)?;
     Ok(())
 }
 
@@ -83,7 +107,7 @@ fn config_path() -> Result<PathBuf> {
     Ok(path)
 }
 
-fn load_creds() -> Result<HashMap<String, TOTP>> {
+fn load_creds() -> Result<Creds> {
     if let Ok(txt_config) = fs::read_to_string(config_path()?) {
         Ok(toml::from_str(&txt_config)?)
     } else {
