@@ -5,8 +5,9 @@ use age::{
 };
 use anyhow::{Result, anyhow};
 use base64::Engine;
-use clap::{Parser, Subcommand};
+use clap::{ArgAction, Parser, Subcommand};
 use prost::Message;
+use qrcode::{QrCode, render::unicode};
 use std::{collections::HashMap, fmt::Debug, fs, path::PathBuf, str::FromStr};
 use totp_rs::TOTP;
 use url::Url;
@@ -25,11 +26,21 @@ struct Cli {
 
 #[derive(Debug, Clone, Subcommand)]
 enum Command {
-    Migration { link: String },
-    Add { link: String },
+    Migration {
+        link: String,
+    },
+    Add {
+        link: String,
+    },
     List,
-    Gen { name: String },
-    QR { name: String },
+    Gen {
+        name: String,
+    },
+    QR {
+        name: String,
+        #[arg(long, action = ArgAction::SetTrue)]
+        png: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -83,19 +94,34 @@ fn main() -> Result<()> {
                 println!("Could not find the target credential")
             }
         }
-        Command::QR { name } => {
+        Command::QR { name, png: intty } => {
             if let Some(cred) = creds.get(&name) {
-                println!(
-                    "data:image/png;base64,{}",
-                    cred.get_qr_base64()
-                        .map_err(|e| anyhow!("Couldn't convert to QR : {e}"))?
-                );
+                match intty {
+                    true => println!(
+                        "data:image/png;base64,{}",
+                        cred.get_qr_base64()
+                            .map_err(|e| anyhow!("Couldn't convert to QR : {e}"))?
+                    ),
+                    false => display_qr(cred)?,
+                }
             } else {
                 println!("Could not find the target credential")
             }
         }
     }
 
+    Ok(())
+}
+
+fn display_qr(cred: &TOTP) -> Result<()> {
+    let url = cred.get_url();
+    let qr = QrCode::new(url.as_bytes())?;
+    let img = qr
+        .render::<unicode::Dense1x2>()
+        .dark_color(unicode::Dense1x2::Light)
+        .light_color(unicode::Dense1x2::Dark)
+        .build();
+    println!("{}", img);
     Ok(())
 }
 
