@@ -5,10 +5,11 @@ use age::{
 };
 use anyhow::{Result, anyhow};
 use base64::Engine;
-use clap::{ArgAction, Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
 use prost::Message;
 use qrcode::{QrCode, render::unicode};
-use std::{collections::HashMap, fmt::Debug, fs, path::PathBuf, str::FromStr};
+use std::{collections::HashMap, fmt::Debug, fs, io, path::PathBuf, str::FromStr};
 use totp_rs::TOTP;
 use url::Url;
 
@@ -38,9 +39,18 @@ enum Command {
     },
     QR {
         name: String,
-        #[arg(long, action = ArgAction::SetTrue)]
-        png: bool,
+        #[arg(long, value_enum, default_value_t = QrFormat::Term)]
+        format: QrFormat,
     },
+    Shell {
+        shell: Shell,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum QrFormat {
+    Term,
+    Base64,
 }
 
 fn main() -> Result<()> {
@@ -94,19 +104,22 @@ fn main() -> Result<()> {
                 println!("Could not find the target credential")
             }
         }
-        Command::QR { name, png: intty } => {
+        Command::QR { name, format } => {
             if let Some(cred) = creds.get(&name) {
-                match intty {
-                    true => println!(
+                match format {
+                    QrFormat::Base64 => println!(
                         "data:image/png;base64,{}",
                         cred.get_qr_base64()
                             .map_err(|e| anyhow!("Couldn't convert to QR : {e}"))?
                     ),
-                    false => display_qr(cred)?,
+                    QrFormat::Term => display_qr(cred)?,
                 }
             } else {
                 println!("Could not find the target credential")
             }
+        }
+        Command::Shell { shell } => {
+            clap_complete::generate(shell, &mut Cli::command(), "otp", &mut io::stdout());
         }
     }
 
